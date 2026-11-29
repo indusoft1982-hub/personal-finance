@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MyFinance - Personal Finance Dashboard</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
+</head>
+<body>
+    <!-- Sidebar -->
+    <nav class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+            <div class="logo">
+                <span class="logo-icon">LKR</span>
+                <span class="logo-text">MyFinance</span>
+            </div>
+        </div>
+        <ul class="nav-links">
+            <li><a href="#" class="nav-link active" data-view="dashboard"><span class="nav-icon">&#9632;</span> Dashboard</a></li>
+            <li><a href="#" class="nav-link" data-view="transactions"><span class="nav-icon">&#8644;</span> Transactions</a></li>
+            <li><a href="#" class="nav-link" data-view="payslips"><span class="nav-icon">&#9993;</span> Payslips</a></li>
+            <li><a href="#" class="nav-link" data-view="budget"><span class="nav-icon">&#9733;</span> Budget</a></li>
+            <li><a href="#" class="nav-link" data-view="settings"><span class="nav-icon">&#9881;</span> Settings</a></li>
+        </ul>
+        <div class="sidebar-footer">
+            <div class="user-info">
+                <div class="user-avatar">IR</div>
+                <div class="user-details">
+                    <span class="user-name" id="userName">Indunil R.</span>
+                    <span class="user-role">Personal</span>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="main-content">
+        <!-- Top Bar -->
+        <header class="top-bar">
+            <button class="menu-toggle" id="menuToggle">&#9776;</button>
+            <h1 class="page-title" id="pageTitle">Dashboard</h1>
+            <div class="top-actions">
+                <span class="connection-status" id="connectionStatus" title="Using local storage">Local</span>
+                <span class="current-date" id="currentDate"></span>
+            </div>
+        </header>
+
+        <!-- Dashboard View -->
+        <section class="view active" id="view-dashboard">
+            <div class="stats-grid">
+                <div class="stat-card income">
+                    <div class="stat-label">Net Pay (This Month)</div>
+                    <div class="stat-value" id="statNetPay">LKR 0</div>
+                    <div class="stat-change positive" id="statNetPayChange"></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Total Expenses</div>
+                    <div class="stat-value" id="statExpenses">LKR 0</div>
+                    <div class="stat-change" id="statExpensesChange"></div>
+                </div>
+                <div class="stat-card savings">
+                    <div class="stat-label">Savings</div>
+                    <div class="stat-value" id="statSavings">LKR 0</div>
+                    <div class="stat-change" id="statSavingsRate"></div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Statutory Deductions</div>
+                    <div class="stat-value" id="statDeductions">LKR 0</div>
+                    <div class="stat-sub">EPF + APIT + Stamp Duty</div>
+                </div>
+            </div>
+
+            <div class="charts-grid">
+                <div class="chart-card">
+                    <h3>Income vs Expenses (Monthly)</h3>
+                    <canvas id="chartIncomeExpense"></canvas>
+                </div>
+                <div class="chart-card">
+                    <h3>Salary Composition</h3>
+                    <canvas id="chartSalaryBreakdown"></canvas>
+                </div>
+            </div>
+
+            <div class="charts-grid">
+                <div class="chart-card">
+                    <h3>Deductions Breakdown</h3>
+                    <canvas id="chartDeductions"></canvas>
+                </div>
+                <div class="chart-card">
+                    <h3>Expense Categories</h3>
+                    <canvas id="chartExpenseCategories"></canvas>
+                </div>
+            </div>
+
+            <div class="recent-section">
+                <h3>Recent Transactions</h3>
+                <div class="transaction-list" id="recentTransactions">
+                    <p class="empty-state">No transactions yet. Add your first expense!</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- Transactions View -->
+        <section class="view" id="view-transactions">
+            <div class="view-header">
+                <div class="filter-bar">
+                    <select id="filterType" class="filter-select">
+                        <option value="all">All Types</option>
+                        <option value="income">Income</option>
+                        <option value="expense">Expense</option>
+                    </select>
+                    <select id="filterMonth" class="filter-select">
+                        <option value="all">All Months</option>
+                    </select>
+                    <input type="text" id="filterSearch" class="filter-input" placeholder="Search...">
+                </div>
+                <button class="btn btn-primary" id="btnAddTransaction">+ Add Transaction</button>
+            </div>
+
+            <div class="transaction-table-wrapper">
+                <table class="transaction-table">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Category</th>
+                            <th>Description</th>
+                            <th>Type</th>
+                            <th class="text-right">Amount (LKR)</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="transactionTableBody">
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="pagination" id="transactionPagination"></div>
+        </section>
+
+        <!-- Payslips View -->
+        <section class="view" id="view-payslips">
+            <div class="view-header">
+                <h3>Payslip History</h3>
+                <button class="btn btn-primary" id="btnAddPayslip">+ Add Payslip</button>
+            </div>
+
+            <div class="payslip-grid" id="payslipGrid">
+            </div>
+        </section>
+
+        <!-- Budget View -->
+        <section class="view" id="view-budget">
+            <div class="view-header">
+                <div>
+                    <h3>Monthly Budget</h3>
+                    <p class="subtitle">Set spending limits for each category</p>
+                </div>
+                <div class="budget-month-selector">
+                    <select id="budgetMonth" class="filter-select"></select>
+                </div>
+            </div>
+
+            <div class="budget-overview">
+                <div class="budget-summary-card">
+                    <div class="budget-total-label">Total Budget</div>
+                    <div class="budget-total-value" id="budgetTotal">LKR 0</div>
+                </div>
+                <div class="budget-summary-card">
+                    <div class="budget-total-label">Spent</div>
+                    <div class="budget-total-value" id="budgetSpent">LKR 0</div>
+                </div>
+                <div class="budget-summary-card">
+                    <div class="budget-total-label">Remaining</div>
+                    <div class="budget-total-value" id="budgetRemaining">LKR 0</div>
+                </div>
+            </div>
+
+            <div class="budget-categories" id="budgetCategories">
+            </div>
+
+            <button class="btn btn-secondary" id="btnAddBudgetCategory">+ Add Budget Category</button>
+        </section>
+
+        <!-- Settings View -->
+        <section class="view" id="view-settings">
+            <div class="settings-section">
+                <h3>Supabase Connection</h3>
+                <p class="subtitle">Connect to Supabase for cloud sync and multi-device access</p>
+                <div class="form-group">
+                    <label>Supabase URL</label>
+                    <input type="url" id="supabaseUrl" class="form-input" placeholder="https://your-project.supabase.co">
+                </div>
+                <div class="form-group">
+                    <label>Supabase Anon Key</label>
+                    <input type="text" id="supabaseKey" class="form-input" placeholder="eyJhbGciOi...">
+                </div>
+                <div class="form-actions">
+                    <button class="btn btn-primary" id="btnConnectSupabase">Connect</button>
+                    <button class="btn btn-secondary" id="btnDisconnectSupabase">Disconnect</button>
+                </div>
+                <div id="supabaseStatus" class="status-message"></div>
+            </div>
+
+            <div class="settings-section">
+                <h3>Data Management</h3>
+                <div class="form-actions">
+                    <button class="btn btn-secondary" id="btnExportData">Export Data (JSON)</button>
+                    <button class="btn btn-secondary" id="btnImportData">Import Data</button>
+                    <input type="file" id="importFile" accept=".json" style="display:none">
+                </div>
+            </div>
+
+            <div class="settings-section">
+                <h3>Profile</h3>
+                <div class="form-group">
+                    <label>Display Name</label>
+                    <input type="text" id="settingsName" class="form-input" value="Indunil R.">
+                </div>
+                <div class="form-group">
+                    <label>Currency</label>
+                    <input type="text" id="settingsCurrency" class="form-input" value="LKR" readonly>
+                </div>
+                <button class="btn btn-primary" id="btnSaveProfile">Save Profile</button>
+            </div>
+        </section>
+    </main>
+
+    <!-- Modal -->
+    <div class="modal-overlay" id="modalOverlay">
+        <div class="modal" id="modal">
+            <div class="modal-header">
+                <h3 id="modalTitle">Add Transaction</h3>
+                <button class="modal-close" id="modalClose">&times;</button>
+            </div>
+            <div class="modal-body" id="modalBody">
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,877 @@
+// ── Storage Layer (localStorage + optional Supabase) ──
+
+const STORAGE_KEY = 'myfinance_data';
+
+function getLocalData() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : { transactions: [], payslips: [], budgets: [], profile: { name: 'Indunil R.', currency: 'LKR' } };
+    } catch { return { transactions: [], payslips: [], budgets: [], profile: { name: 'Indunil R.', currency: 'LKR' } }; }
+}
+
+function saveLocalData(data) {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch {}
+}
+
+let supabaseClient = null;
+
+function initSupabase() {
+    try {
+        const url = localStorage.getItem('supabase_url');
+        const key = localStorage.getItem('supabase_key');
+        if (url && key && window.supabase) {
+            supabaseClient = window.supabase.createClient(url, key);
+            document.getElementById('connectionStatus').textContent = 'Cloud';
+            document.getElementById('connectionStatus').classList.add('connected');
+            return true;
+        }
+    } catch {}
+    return false;
+}
+
+// ── Data Access ──
+
+const DB = {
+    data: getLocalData(),
+
+    save() { saveLocalData(this.data); },
+
+    addTransaction(t) {
+        t.id = t.id || crypto.randomUUID();
+        t.created_at = t.created_at || new Date().toISOString();
+        this.data.transactions.push(t);
+        this.save();
+        return t;
+    },
+
+    deleteTransaction(id) {
+        this.data.transactions = this.data.transactions.filter(t => t.id !== id);
+        this.save();
+    },
+
+    getTransactions(filters = {}) {
+        let txns = [...this.data.transactions];
+        if (filters.type && filters.type !== 'all') txns = txns.filter(t => t.type === filters.type);
+        if (filters.month && filters.month !== 'all') txns = txns.filter(t => t.date && t.date.startsWith(filters.month));
+        if (filters.search) {
+            const q = filters.search.toLowerCase();
+            txns = txns.filter(t => (t.category + ' ' + (t.description || '')).toLowerCase().includes(q));
+        }
+        return txns.sort((a, b) => new Date(b.date) - new Date(a.date));
+    },
+
+    addPayslip(p) {
+        p.id = p.id || crypto.randomUUID();
+        p.created_at = p.created_at || new Date().toISOString();
+        const existing = this.data.payslips.findIndex(x => x.month === p.month && x.year === p.year);
+        if (existing >= 0) this.data.payslips[existing] = p;
+        else this.data.payslips.push(p);
+        this.save();
+        return p;
+    },
+
+    getPayslips() {
+        return [...this.data.payslips].sort((a, b) => (b.year * 100 + b.month) - (a.year * 100 + a.month));
+    },
+
+    setBudget(category, amount, month, year) {
+        const existing = this.data.budgets.findIndex(b => b.category === category && b.month === month && b.year === year);
+        if (existing >= 0) this.data.budgets[existing].amount = amount;
+        else this.data.budgets.push({ id: crypto.randomUUID(), category, amount, month, year });
+        this.save();
+    },
+
+    getBudgets(month, year) {
+        return this.data.budgets.filter(b => b.month === month && b.year === year);
+    },
+
+    getMonthlyTotals() {
+        const months = {};
+        this.data.transactions.forEach(t => {
+            const key = t.date ? t.date.substring(0, 7) : 'unknown';
+            if (!months[key]) months[key] = { income: 0, expense: 0 };
+            months[key][t.type] += parseFloat(t.amount) || 0;
+        });
+        this.data.payslips.forEach(p => {
+            const key = `${p.year}-${String(p.month).padStart(2, '0')}`;
+            if (!months[key]) months[key] = { income: 0, expense: 0 };
+            months[key].income += parseFloat(p.net_pay) || 0;
+        });
+        return months;
+    },
+
+    getExpenseByCategory(month, year) {
+        const prefix = `${year}-${String(month).padStart(2, '0')}`;
+        const cats = {};
+        this.data.transactions.filter(t => t.type === 'expense' && t.date && t.date.startsWith(prefix)).forEach(t => {
+            cats[t.category] = (cats[t.category] || 0) + (parseFloat(t.amount) || 0);
+        });
+        return cats;
+    }
+};
+
+// ── Formatting ──
+
+function fmt(n) {
+    return 'LKR ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtShort(n) {
+    const v = Number(n || 0);
+    if (v >= 1000000) return 'LKR ' + (v / 1000000).toFixed(1) + 'M';
+    if (v >= 1000) return 'LKR ' + (v / 1000).toFixed(0) + 'K';
+    return 'LKR ' + v.toFixed(0);
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const EXPENSE_CATEGORIES = ['Rent', 'Groceries', 'Transport', 'Utilities', 'Dining', 'Shopping', 'Healthcare', 'Education', 'Entertainment', 'Savings', 'Loan Payment', 'Insurance', 'Clothing', 'Personal Care', 'Gifts', 'Other'];
+const INCOME_CATEGORIES = ['Salary', 'Incentive', 'Performance Pay', 'Freelance', 'Investment', 'Other Income'];
+
+const CAT_COLORS = {
+    Rent: '#ef4444', Groceries: '#f59e0b', Transport: '#3b82f6', Utilities: '#8b5cf6',
+    Dining: '#ec4899', Shopping: '#f97316', Healthcare: '#10b981', Education: '#06b6d4',
+    Entertainment: '#a855f7', Savings: '#14b8a6', 'Loan Payment': '#64748b', Insurance: '#6366f1',
+    Clothing: '#e11d48', 'Personal Care': '#d946ef', Gifts: '#fb923c', Other: '#94a3b8'
+};
+
+// ── Charts ──
+
+let charts = {};
+
+function destroyCharts() {
+    Object.values(charts).forEach(c => c.destroy());
+    charts = {};
+}
+
+const chartDefaults = {
+    color: '#94a3b8',
+    borderColor: '#334155',
+    font: { family: '-apple-system, BlinkMacSystemFont, sans-serif' }
+};
+
+Chart.defaults.color = chartDefaults.color;
+Chart.defaults.borderColor = chartDefaults.borderColor;
+
+function renderDashboardCharts() {
+    destroyCharts();
+    const now = new Date();
+    const currentMonth = now.getMonth() + 1;
+    const currentYear = now.getFullYear();
+
+    // Income vs Expense (last 6 months)
+    const monthLabels = [];
+    const incomeData = [];
+    const expenseData = [];
+    const totals = DB.getMonthlyTotals();
+
+    for (let i = 5; i >= 0; i--) {
+        const d = new Date(currentYear, currentMonth - 1 - i, 1);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        monthLabels.push(MONTH_SHORT[d.getMonth()] + ' ' + d.getFullYear());
+        incomeData.push(totals[key]?.income || 0);
+        expenseData.push(totals[key]?.expense || 0);
+    }
+
+    const ctx1 = document.getElementById('chartIncomeExpense');
+    if (ctx1) {
+        charts.incomeExpense = new Chart(ctx1, {
+            type: 'bar',
+            data: {
+                labels: monthLabels,
+                datasets: [
+                    { label: 'Income', data: incomeData, backgroundColor: 'rgba(16, 185, 129, 0.7)', borderRadius: 6 },
+                    { label: 'Expenses', data: expenseData, backgroundColor: 'rgba(239, 68, 68, 0.7)', borderRadius: 6 }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: { legend: { position: 'top', labels: { boxWidth: 12, padding: 16 } } },
+                scales: {
+                    y: { ticks: { callback: v => fmtShort(v) }, grid: { color: '#1e293b' } },
+                    x: { grid: { display: false } }
+                }
+            }
+        });
+    }
+
+    // Salary Composition (from latest payslip)
+    const payslips = DB.getPayslips();
+    const latest = payslips[0];
+    const ctx2 = document.getElementById('chartSalaryBreakdown');
+    if (ctx2 && latest) {
+        charts.salary = new Chart(ctx2, {
+            type: 'doughnut',
+            data: {
+                labels: ['Basic Salary', 'Incentive', 'Performance Pay'],
+                datasets: [{
+                    data: [latest.basic_salary || 0, latest.incentive || 0, latest.performance_pay || 0],
+                    backgroundColor: ['#3b82f6', '#8b5cf6', '#10b981'],
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                cutout: '65%',
+                plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, padding: 12 } } }
+            }
+        });
+    } else if (ctx2) {
+        charts.salary = new Chart(ctx2, {
+            type: 'doughnut',
+            data: { labels: ['No data'], datasets: [{ data: [1], backgroundColor: ['#334155'], borderWidth: 0 }] },
+            options: { responsive: true, maintainAspectRatio: true, cutout: '65%', plugins: { legend: { display: false } } }
+        });
+    }
+
+    // Deductions Breakdown
+    const ctx3 = document.getElementById('chartDeductions');
+    if (ctx3 && latest) {
+        charts.deductions = new Chart(ctx3, {
+            type: 'bar',
+            data: {
+                labels: ['Late Ded.', 'Sal. Advance', 'Loan', 'APIT', 'EPF 8%', 'Stamp'],
+                datasets: [{
+                    label: 'Deductions',
+                    data: [
+                        latest.late_deduction || 0, latest.salary_advance || 0,
+                        latest.loan_deduction || 0, latest.apit || 0,
+                        latest.epf_employee || 0, latest.stamp_duty || 0
+                    ],
+                    backgroundColor: ['#f59e0b', '#f97316', '#ef4444', '#8b5cf6', '#3b82f6', '#64748b'],
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: { legend: { display: false } },
+                scales: {
+                    x: { ticks: { callback: v => fmtShort(v) }, grid: { color: '#1e293b' } },
+                    y: { grid: { display: false } }
+                }
+            }
+        });
+    }
+
+    // Expense Categories
+    const expCats = DB.getExpenseByCategory(currentMonth, currentYear);
+    const ctx4 = document.getElementById('chartExpenseCategories');
+    if (ctx4 && Object.keys(expCats).length > 0) {
+        const labels = Object.keys(expCats);
+        charts.expCat = new Chart(ctx4, {
+            type: 'doughnut',
+            data: {
+                labels,
+                datasets: [{ data: labels.map(l => expCats[l]), backgroundColor: labels.map(l => CAT_COLORS[l] || '#64748b'), borderWidth: 0 }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                cutout: '60%',
+                plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, padding: 10 } } }
+            }
+        });
+    } else if (ctx4) {
+        charts.expCat = new Chart(ctx4, {
+            type: 'doughnut',
+            data: { labels: ['No expenses yet'], datasets: [{ data: [1], backgroundColor: ['#334155'], borderWidth: 0 }] },
+            options: { responsive: true, maintainAspectRatio: true, cutout: '60%', plugins: { legend: { display: false } } }
+        });
+    }
+}
+
+// ── Dashboard Stats ──
+
+function updateDashboardStats() {
+    const now = new Date();
+    const m = now.getMonth() + 1;
+    const y = now.getFullYear();
+    const prefix = `${y}-${String(m).padStart(2, '0')}`;
+
+    const payslips = DB.getPayslips();
+    const latest = payslips.find(p => p.month === m && p.year === y) || payslips[0];
+
+    const netPay = latest ? parseFloat(latest.net_pay) || 0 : 0;
+    document.getElementById('statNetPay').textContent = fmt(netPay);
+
+    const monthExpenses = DB.data.transactions
+        .filter(t => t.type === 'expense' && t.date && t.date.startsWith(prefix))
+        .reduce((s, t) => s + (parseFloat(t.amount) || 0), 0);
+    document.getElementById('statExpenses').textContent = fmt(monthExpenses);
+
+    const savings = netPay - monthExpenses;
+    document.getElementById('statSavings').textContent = fmt(savings);
+    const rate = netPay > 0 ? ((savings / netPay) * 100).toFixed(0) : 0;
+    document.getElementById('statSavingsRate').textContent = `${rate}% savings rate`;
+    document.getElementById('statSavingsRate').className = 'stat-change ' + (savings >= 0 ? 'positive' : 'negative');
+
+    const deductions = latest ? (parseFloat(latest.apit) || 0) + (parseFloat(latest.epf_employee) || 0) + (parseFloat(latest.stamp_duty) || 0) : 0;
+    document.getElementById('statDeductions').textContent = fmt(deductions);
+
+    // Recent transactions
+    const recent = DB.getTransactions().slice(0, 5);
+    const container = document.getElementById('recentTransactions');
+    if (recent.length === 0) {
+        container.innerHTML = '<p class="empty-state">No transactions yet. Add your first expense!</p>';
+    } else {
+        container.innerHTML = recent.map(t => `
+            <div class="transaction-item">
+                <div class="transaction-info">
+                    <span class="transaction-category">${escHtml(t.category)}</span>
+                    <span class="transaction-desc">${escHtml(t.description || '')}</span>
+                </div>
+                <div>
+                    <div class="transaction-amount ${t.type}">${t.type === 'income' ? '+' : '-'} ${fmt(t.amount)}</div>
+                    <div class="transaction-date">${t.date}</div>
+                </div>
+            </div>
+        `).join('');
+    }
+}
+
+// ── Transactions View ──
+
+let txnPage = 1;
+const TXN_PER_PAGE = 15;
+
+function renderTransactions() {
+    const filters = {
+        type: document.getElementById('filterType').value,
+        month: document.getElementById('filterMonth').value,
+        search: document.getElementById('filterSearch').value
+    };
+
+    const all = DB.getTransactions(filters);
+    const totalPages = Math.max(1, Math.ceil(all.length / TXN_PER_PAGE));
+    txnPage = Math.min(txnPage, totalPages);
+    const start = (txnPage - 1) * TXN_PER_PAGE;
+    const page = all.slice(start, start + TXN_PER_PAGE);
+
+    const tbody = document.getElementById('transactionTableBody');
+    if (page.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No transactions found</td></tr>';
+    } else {
+        tbody.innerHTML = page.map(t => `
+            <tr>
+                <td>${t.date}</td>
+                <td>${escHtml(t.category)}</td>
+                <td>${escHtml(t.description || '-')}</td>
+                <td><span class="type-badge ${t.type}">${t.type}</span></td>
+                <td class="text-right" style="color: ${t.type === 'income' ? 'var(--green)' : 'var(--red)'}">
+                    ${t.type === 'income' ? '+' : '-'} ${Number(t.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                </td>
+                <td><button class="action-btn" onclick="deleteTransaction('${t.id}')">Delete</button></td>
+            </tr>
+        `).join('');
+    }
+
+    // Pagination
+    const pagDiv = document.getElementById('transactionPagination');
+    if (totalPages <= 1) { pagDiv.innerHTML = ''; return; }
+    let html = '';
+    for (let i = 1; i <= totalPages; i++) {
+        html += `<button class="${i === txnPage ? 'active' : ''}" onclick="goToTxnPage(${i})">${i}</button>`;
+    }
+    pagDiv.innerHTML = html;
+}
+
+window.goToTxnPage = function(p) { txnPage = p; renderTransactions(); };
+
+window.deleteTransaction = function(id) {
+    if (confirm('Delete this transaction?')) {
+        DB.deleteTransaction(id);
+        renderTransactions();
+        updateDashboardStats();
+        renderDashboardCharts();
+    }
+};
+
+function populateMonthFilter() {
+    const sel = document.getElementById('filterMonth');
+    const now = new Date();
+    sel.innerHTML = '<option value="all">All Months</option>';
+    for (let i = 0; i < 12; i++) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const val = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        sel.innerHTML += `<option value="${val}">${MONTHS[d.getMonth()]} ${d.getFullYear()}</option>`;
+    }
+}
+
+// ── Payslips View ──
+
+function renderPayslips() {
+    const payslips = DB.getPayslips();
+    const grid = document.getElementById('payslipGrid');
+
+    if (payslips.length === 0) {
+        grid.innerHTML = '<p class="empty-state">No payslips added yet. Click "+ Add Payslip" to enter your salary details.</p>';
+        return;
+    }
+
+    grid.innerHTML = payslips.map(p => `
+        <div class="payslip-card">
+            <h4>${MONTHS[p.month - 1]} ${p.year}</h4>
+            <div class="payslip-row"><span class="label">Basic Salary</span><span class="value">${fmt(p.basic_salary)}</span></div>
+            <div class="payslip-row"><span class="label">Incentive</span><span class="value">${fmt(p.incentive)}</span></div>
+            <div class="payslip-row"><span class="label">Performance Pay</span><span class="value">${fmt(p.performance_pay)}</span></div>
+            <div class="payslip-row"><span class="label">Gross Earnings</span><span class="value">${fmt(p.gross_earnings)}</span></div>
+            <div class="payslip-row"><span class="label">Late Deduction</span><span class="value negative">-${fmt(p.late_deduction)}</span></div>
+            <div class="payslip-row"><span class="label">Gross Pay</span><span class="value">${fmt(p.gross_pay)}</span></div>
+            <div class="payslip-row"><span class="label">Salary Advance</span><span class="value negative">-${fmt(p.salary_advance)}</span></div>
+            <div class="payslip-row"><span class="label">Loan Deduction</span><span class="value negative">-${fmt(p.loan_deduction)}</span></div>
+            <div class="payslip-row"><span class="label">APIT</span><span class="value negative">-${fmt(p.apit)}</span></div>
+            <div class="payslip-row"><span class="label">EPF (8%)</span><span class="value negative">-${fmt(p.epf_employee)}</span></div>
+            <div class="payslip-row"><span class="label">Stamp Duty</span><span class="value negative">-${fmt(p.stamp_duty)}</span></div>
+            <div class="payslip-row total"><span class="label">Net Pay</span><span class="value positive">${fmt(p.net_pay)}</span></div>
+            <div class="payslip-row"><span class="label">Bank</span><span class="value" style="font-size:11px">${escHtml(p.bank_account || '-')}</span></div>
+        </div>
+    `).join('');
+}
+
+// ── Budget View ──
+
+function renderBudget() {
+    const sel = document.getElementById('budgetMonth');
+    const now = new Date();
+    if (!sel.value) {
+        sel.innerHTML = '';
+        for (let i = 0; i < 6; i++) {
+            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+            const val = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            sel.innerHTML += `<option value="${val}">${MONTHS[d.getMonth()]} ${d.getFullYear()}</option>`;
+        }
+    }
+
+    const [year, month] = sel.value.split('-').map(Number);
+    const budgets = DB.getBudgets(month, year);
+    const spent = DB.getExpenseByCategory(month, year);
+
+    let totalBudget = 0, totalSpent = 0;
+    const container = document.getElementById('budgetCategories');
+
+    if (budgets.length === 0) {
+        container.innerHTML = '<p class="empty-state">No budget set for this month. Add categories below.</p>';
+        document.getElementById('budgetTotal').textContent = fmt(0);
+        document.getElementById('budgetSpent').textContent = fmt(0);
+        document.getElementById('budgetRemaining').textContent = fmt(0);
+        return;
+    }
+
+    container.innerHTML = budgets.map(b => {
+        const s = spent[b.category] || 0;
+        totalBudget += b.amount;
+        totalSpent += s;
+        const pct = b.amount > 0 ? Math.min((s / b.amount) * 100, 100) : 0;
+        const cls = pct > 90 ? 'over' : pct > 70 ? 'warning' : 'ok';
+        return `
+            <div class="budget-item">
+                <div class="budget-item-header">
+                    <span class="budget-item-name">${escHtml(b.category)}</span>
+                    <div class="budget-item-amounts">
+                        <span>${fmt(s)} / ${fmt(b.amount)}</span>
+                        <span>${pct.toFixed(0)}%</span>
+                    </div>
+                </div>
+                <div class="budget-bar"><div class="budget-bar-fill ${cls}" style="width:${pct}%"></div></div>
+            </div>
+        `;
+    }).join('');
+
+    document.getElementById('budgetTotal').textContent = fmt(totalBudget);
+    document.getElementById('budgetSpent').textContent = fmt(totalSpent);
+    document.getElementById('budgetRemaining').textContent = fmt(totalBudget - totalSpent);
+}
+
+// ── Modal System ──
+
+function openModal(title, bodyHtml) {
+    document.getElementById('modalTitle').textContent = title;
+    document.getElementById('modalBody').innerHTML = bodyHtml;
+    document.getElementById('modalOverlay').classList.add('active');
+}
+
+function closeModal() {
+    document.getElementById('modalOverlay').classList.remove('active');
+}
+
+function showTransactionForm() {
+    openModal('Add Transaction', `
+        <div class="form-group">
+            <label>Type</label>
+            <select id="txnType" onchange="updateCategoryOptions()">
+                <option value="expense">Expense</option>
+                <option value="income">Income</option>
+            </select>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Category</label>
+                <select id="txnCategory"></select>
+            </div>
+            <div class="form-group">
+                <label>Amount (LKR)</label>
+                <input type="number" id="txnAmount" class="form-input" step="0.01" min="0">
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Date</label>
+                <input type="date" id="txnDate" class="form-input" value="${new Date().toISOString().split('T')[0]}">
+            </div>
+            <div class="form-group">
+                <label>Description</label>
+                <input type="text" id="txnDescription" class="form-input" placeholder="Optional note">
+            </div>
+        </div>
+        <div class="form-actions" style="margin-top:16px">
+            <button class="btn btn-primary" id="btnSaveTransaction">Save Transaction</button>
+            <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+        </div>
+    `);
+    updateCategoryOptions();
+    document.getElementById('btnSaveTransaction').addEventListener('click', saveTransaction);
+}
+
+window.updateCategoryOptions = function() {
+    const type = document.getElementById('txnType').value;
+    const sel = document.getElementById('txnCategory');
+    const cats = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+    sel.innerHTML = cats.map(c => `<option value="${c}">${c}</option>`).join('');
+};
+
+function saveTransaction() {
+    const amount = parseFloat(document.getElementById('txnAmount').value);
+    if (!amount || amount <= 0) { alert('Enter a valid amount'); return; }
+
+    DB.addTransaction({
+        type: document.getElementById('txnType').value,
+        category: document.getElementById('txnCategory').value,
+        amount,
+        date: document.getElementById('txnDate').value,
+        description: document.getElementById('txnDescription').value
+    });
+
+    closeModal();
+    renderTransactions();
+    updateDashboardStats();
+    renderDashboardCharts();
+    renderBudget();
+}
+
+function showPayslipForm() {
+    const now = new Date();
+    openModal('Add Payslip', `
+        <div class="form-row">
+            <div class="form-group">
+                <label>Month</label>
+                <select id="psMonth">${MONTHS.map((m, i) =>
+                    `<option value="${i + 1}" ${i + 1 === now.getMonth() + 1 ? 'selected' : ''}>${m}</option>`
+                ).join('')}</select>
+            </div>
+            <div class="form-group">
+                <label>Year</label>
+                <input type="number" id="psYear" class="form-input" value="${now.getFullYear()}" min="2020" max="2030">
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="form-group"><label>Basic Salary</label><input type="number" id="psBasic" class="form-input" step="0.01"></div>
+            <div class="form-group"><label>Incentive</label><input type="number" id="psIncentive" class="form-input" step="0.01"></div>
+        </div>
+        <div class="form-row">
+            <div class="form-group"><label>Performance Pay</label><input type="number" id="psPerformance" class="form-input" step="0.01"></div>
+            <div class="form-group"><label>Gross Earnings</label><input type="number" id="psGross" class="form-input" step="0.01"></div>
+        </div>
+        <div class="form-row">
+            <div class="form-group"><label>Late Deduction</label><input type="number" id="psLate" class="form-input" step="0.01"></div>
+            <div class="form-group"><label>Gross Pay</label><input type="number" id="psGrossPay" class="form-input" step="0.01"></div>
+        </div>
+        <div class="form-row">
+            <div class="form-group"><label>Salary Advance</label><input type="number" id="psAdvance" class="form-input" step="0.01"></div>
+            <div class="form-group"><label>Loan Deduction</label><input type="number" id="psLoan" class="form-input" step="0.01"></div>
+        </div>
+        <div class="form-row">
+            <div class="form-group"><label>APIT</label><input type="number" id="psApit" class="form-input" step="0.01"></div>
+            <div class="form-group"><label>EPF (8%)</label><input type="number" id="psEpf" class="form-input" step="0.01"></div>
+        </div>
+        <div class="form-row">
+            <div class="form-group"><label>Stamp Duty</label><input type="number" id="psStamp" class="form-input" step="0.01"></div>
+            <div class="form-group"><label>Net Pay</label><input type="number" id="psNet" class="form-input" step="0.01"></div>
+        </div>
+        <div class="form-group">
+            <label>Bank Account</label>
+            <input type="text" id="psBank" class="form-input" placeholder="Bank name and account">
+        </div>
+        <div class="form-actions" style="margin-top:16px">
+            <button class="btn btn-primary" id="btnSavePayslip">Save Payslip</button>
+            <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+        </div>
+    `);
+    document.getElementById('btnSavePayslip').addEventListener('click', savePayslip);
+}
+
+function savePayslip() {
+    const p = {
+        month: parseInt(document.getElementById('psMonth').value),
+        year: parseInt(document.getElementById('psYear').value),
+        basic_salary: parseFloat(document.getElementById('psBasic').value) || 0,
+        incentive: parseFloat(document.getElementById('psIncentive').value) || 0,
+        performance_pay: parseFloat(document.getElementById('psPerformance').value) || 0,
+        gross_earnings: parseFloat(document.getElementById('psGross').value) || 0,
+        late_deduction: parseFloat(document.getElementById('psLate').value) || 0,
+        gross_pay: parseFloat(document.getElementById('psGrossPay').value) || 0,
+        salary_advance: parseFloat(document.getElementById('psAdvance').value) || 0,
+        loan_deduction: parseFloat(document.getElementById('psLoan').value) || 0,
+        apit: parseFloat(document.getElementById('psApit').value) || 0,
+        epf_employee: parseFloat(document.getElementById('psEpf').value) || 0,
+        stamp_duty: parseFloat(document.getElementById('psStamp').value) || 0,
+        net_pay: parseFloat(document.getElementById('psNet').value) || 0,
+        bank_account: document.getElementById('psBank').value
+    };
+
+    DB.addPayslip(p);
+    closeModal();
+    renderPayslips();
+    updateDashboardStats();
+    renderDashboardCharts();
+}
+
+function showBudgetForm() {
+    const [year, month] = document.getElementById('budgetMonth').value.split('-').map(Number);
+    openModal('Add Budget Category', `
+        <div class="form-group">
+            <label>Category</label>
+            <select id="budgetCat">${EXPENSE_CATEGORIES.map(c => `<option value="${c}">${c}</option>`).join('')}</select>
+        </div>
+        <div class="form-group">
+            <label>Monthly Budget (LKR)</label>
+            <input type="number" id="budgetAmt" class="form-input" step="100" min="0" placeholder="e.g. 15000">
+        </div>
+        <div class="form-actions" style="margin-top:16px">
+            <button class="btn btn-primary" id="btnSaveBudget">Save Budget</button>
+            <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+        </div>
+    `);
+    document.getElementById('btnSaveBudget').addEventListener('click', () => {
+        const cat = document.getElementById('budgetCat').value;
+        const amt = parseFloat(document.getElementById('budgetAmt').value);
+        if (!amt || amt <= 0) { alert('Enter a valid amount'); return; }
+        DB.setBudget(cat, amt, month, year);
+        closeModal();
+        renderBudget();
+    });
+}
+
+// ── Settings ──
+
+function initSettings() {
+    const url = localStorage.getItem('supabase_url') || '';
+    const key = localStorage.getItem('supabase_key') || '';
+    document.getElementById('supabaseUrl').value = url;
+    document.getElementById('supabaseKey').value = key;
+    document.getElementById('settingsName').value = DB.data.profile?.name || 'Indunil R.';
+}
+
+function connectSupabase() {
+    const url = document.getElementById('supabaseUrl').value.trim();
+    const key = document.getElementById('supabaseKey').value.trim();
+    const status = document.getElementById('supabaseStatus');
+
+    if (!url || !key) {
+        status.textContent = 'Please enter both URL and Key';
+        status.className = 'status-message error';
+        return;
+    }
+
+    localStorage.setItem('supabase_url', url);
+    localStorage.setItem('supabase_key', key);
+
+    if (initSupabase()) {
+        status.textContent = 'Connected to Supabase! Your data will sync to the cloud.';
+        status.className = 'status-message success';
+    } else {
+        status.textContent = 'Failed to connect. Check your credentials.';
+        status.className = 'status-message error';
+    }
+}
+
+function disconnectSupabase() {
+    localStorage.removeItem('supabase_url');
+    localStorage.removeItem('supabase_key');
+    supabaseClient = null;
+    document.getElementById('connectionStatus').textContent = 'Local';
+    document.getElementById('connectionStatus').classList.remove('connected');
+    document.getElementById('supabaseStatus').textContent = 'Disconnected from Supabase';
+    document.getElementById('supabaseStatus').className = 'status-message success';
+}
+
+function exportData() {
+    const blob = new Blob([JSON.stringify(DB.data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `myfinance_export_${new Date().toISOString().split('T')[0]}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+}
+
+function importData() {
+    document.getElementById('importFile').click();
+}
+
+function handleImport(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+        try {
+            const imported = JSON.parse(ev.target.result);
+            if (imported.transactions && imported.payslips) {
+                DB.data = imported;
+                DB.save();
+                alert('Data imported successfully!');
+                refreshAll();
+            } else {
+                alert('Invalid file format');
+            }
+        } catch { alert('Failed to parse file'); }
+    };
+    reader.readAsText(file);
+}
+
+function saveProfile() {
+    DB.data.profile = {
+        name: document.getElementById('settingsName').value,
+        currency: document.getElementById('settingsCurrency').value
+    };
+    DB.save();
+    document.getElementById('userName').textContent = DB.data.profile.name;
+    alert('Profile saved!');
+}
+
+// ── Utilities ──
+
+function escHtml(s) {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+}
+
+// ── Navigation ──
+
+function switchView(viewId) {
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.querySelectorAll('.nav-link').forEach(l => l.classList.remove('active'));
+    document.getElementById('view-' + viewId).classList.add('active');
+    document.querySelector(`[data-view="${viewId}"]`).classList.add('active');
+
+    const titles = { dashboard: 'Dashboard', transactions: 'Transactions', payslips: 'Payslips', budget: 'Budget', settings: 'Settings' };
+    document.getElementById('pageTitle').textContent = titles[viewId] || 'Dashboard';
+
+    if (viewId === 'dashboard') { updateDashboardStats(); renderDashboardCharts(); }
+    if (viewId === 'transactions') renderTransactions();
+    if (viewId === 'payslips') renderPayslips();
+    if (viewId === 'budget') renderBudget();
+    if (viewId === 'settings') initSettings();
+
+    // Close sidebar on mobile
+    document.getElementById('sidebar').classList.remove('open');
+}
+
+function refreshAll() {
+    DB.data = getLocalData();
+    updateDashboardStats();
+    renderDashboardCharts();
+    renderTransactions();
+    renderPayslips();
+    renderBudget();
+}
+
+// ── Seed November 2026 payslip ──
+
+function seedPayslipData() {
+    if (DB.data.payslips.length > 0) return;
+    DB.addPayslip({
+        month: 11,
+        year: 2026,
+        basic_salary: 70000,
+        incentive: 40000,
+        performance_pay: 154600,
+        gross_earnings: 264600,
+        late_deduction: 9095.63,
+        gross_pay: 255504.37,
+        salary_advance: 26000,
+        loan_deduction: 25682.24,
+        apit: 8990.79,
+        epf_employee: 5407.50,
+        stamp_duty: 25,
+        net_pay: 189398.84,
+        bank_account: 'Nations Trust Bank - Piliyandala - 200400084000'
+    });
+}
+
+// ── Init ──
+
+document.addEventListener('DOMContentLoaded', () => {
+    // Set date
+    document.getElementById('currentDate').textContent = new Date().toLocaleDateString('en-US', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+
+    // User name from profile
+    if (DB.data.profile?.name) {
+        document.getElementById('userName').textContent = DB.data.profile.name;
+    }
+
+    // Seed data
+    seedPayslipData();
+
+    // Try Supabase
+    initSupabase();
+
+    // Populate filters
+    populateMonthFilter();
+
+    // Navigation
+    document.querySelectorAll('.nav-link').forEach(link => {
+        link.addEventListener('click', (e) => {
+            e.preventDefault();
+            switchView(link.dataset.view);
+        });
+    });
+
+    // Mobile menu
+    document.getElementById('menuToggle').addEventListener('click', () => {
+        document.getElementById('sidebar').classList.toggle('open');
+    });
+
+    // Modal
+    document.getElementById('modalClose').addEventListener('click', closeModal);
+    document.getElementById('modalOverlay').addEventListener('click', (e) => {
+        if (e.target === document.getElementById('modalOverlay')) closeModal();
+    });
+
+    // Buttons
+    document.getElementById('btnAddTransaction').addEventListener('click', showTransactionForm);
+    document.getElementById('btnAddPayslip').addEventListener('click', showPayslipForm);
+    document.getElementById('btnAddBudgetCategory').addEventListener('click', showBudgetForm);
+    document.getElementById('btnConnectSupabase').addEventListener('click', connectSupabase);
+    document.getElementById('btnDisconnectSupabase').addEventListener('click', disconnectSupabase);
+    document.getElementById('btnExportData').addEventListener('click', exportData);
+    document.getElementById('btnImportData').addEventListener('click', importData);
+    document.getElementById('importFile').addEventListener('change', handleImport);
+    document.getElementById('btnSaveProfile').addEventListener('click', saveProfile);
+    document.getElementById('budgetMonth').addEventListener('change', renderBudget);
+
+    // Filters
+    document.getElementById('filterType').addEventListener('change', () => { txnPage = 1; renderTransactions(); });
+    document.getElementById('filterMonth').addEventListener('change', () => { txnPage = 1; renderTransactions(); });
+    document.getElementById('filterSearch').addEventListener('input', () => { txnPage = 1; renderTransactions(); });
+
+    // Initial render
+    switchView('dashboard');
+});
+
+// Expose closeModal globally for inline onclick
+window.closeModal = closeModal;
