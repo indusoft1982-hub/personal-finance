@@ -21,6 +21,7 @@
             <li><a href="#" class="nav-link active" data-view="dashboard"><span class="nav-icon">&#9632;</span> Dashboard</a></li>
             <li><a href="#" class="nav-link" data-view="transactions"><span class="nav-icon">&#8644;</span> Transactions</a></li>
             <li><a href="#" class="nav-link" data-view="payslips"><span class="nav-icon">&#9993;</span> Payslips</a></li>
+            <li><a href="#" class="nav-link" data-view="accounts"><span class="nav-icon">&#9879;</span> Accounts</a></li>
             <li><a href="#" class="nav-link" data-view="budget"><span class="nav-icon">&#9733;</span> Budget</a></li>
             <li><a href="#" class="nav-link" data-view="settings"><span class="nav-icon">&#9881;</span> Settings</a></li>
         </ul>
@@ -147,6 +148,25 @@
             </div>
 
             <div class="payslip-grid" id="payslipGrid">
+            </div>
+        </section>
+
+        <!-- Accounts View -->
+        <section class="view" id="view-accounts">
+            <div class="view-header">
+                <div>
+                    <h3>Bank Accounts</h3>
+                    <p class="subtitle">Track balances across all your accounts</p>
+                </div>
+                <button class="btn btn-primary" id="btnUpdateBalances">Update Balances</button>
+            </div>
+
+            <div class="accounts-total">
+                <div class="stat-label">Total Balance (All Accounts)</div>
+                <div class="stat-value" id="accountsTotal">LKR 0.00</div>
+            </div>
+
+            <div class="accounts-grid" id="accountsGrid">
             </div>
         </section>
 

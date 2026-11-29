@@ -375,6 +375,74 @@ body {
 .payslip-row .value.negative { color: var(--red); }
 .payslip-row .value.positive { color: var(--green); }
 
+/* Accounts */
+.accounts-total {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius);
+    padding: 20px;
+    margin-bottom: 20px;
+}
+
+.accounts-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 16px;
+}
+
+.account-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    position: relative;
+    overflow: hidden;
+}
+
+.account-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+}
+
+.account-card.ntb::before { background: #e63946; }
+.account-card.sampath::before { background: #f4a261; }
+.account-card.commercial::before { background: #2a9d8f; }
+.account-card.hnb::before { background: #e76f51; }
+.account-card.seylan::before { background: #264653; }
+
+.account-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 12px;
+}
+
+.account-bank { font-size: 15px; font-weight: 600; }
+.account-type {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.account-type.savings { background: var(--green-bg); color: var(--green); }
+.account-type.current { background: rgba(59, 130, 246, 0.1); color: var(--accent); }
+.account-type.credit { background: var(--red-bg); color: var(--red); }
+
+.account-number { font-size: 13px; color: var(--text-muted); margin-bottom: 12px; font-family: monospace; }
+
+.account-balance-label { font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+.account-balance { font-size: 20px; font-weight: 700; }
+.account-balance.negative { color: var(--red); }
+
+.account-updated { font-size: 11px; color: var(--text-muted); margin-top: 8px; }
+
 /* Budget */
 .budget-overview {
     display: grid;

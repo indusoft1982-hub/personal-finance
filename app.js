@@ -5,8 +5,9 @@ const STORAGE_KEY = 'myfinance_data';
 function getLocalData() {
     try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        return raw ? JSON.parse(raw) : { transactions: [], payslips: [], budgets: [], profile: { name: 'Indunil R.', currency: 'LKR' } };
-    } catch { return { transactions: [], payslips: [], budgets: [], profile: { name: 'Indunil R.', currency: 'LKR' } }; }
+        const data = raw ? JSON.parse(raw) : {};
+        return { transactions: [], payslips: [], budgets: [], accounts: [], profile: { name: 'Indunil R.', currency: 'LKR' }, ...data };
+    } catch { return { transactions: [], payslips: [], budgets: [], accounts: [], profile: { name: 'Indunil R.', currency: 'LKR' } }; }
 }
 
 function saveLocalData(data) {
@@ -83,6 +84,19 @@ const DB = {
 
     getBudgets(month, year) {
         return this.data.budgets.filter(b => b.month === month && b.year === year);
+    },
+
+    getAccounts() {
+        return this.data.accounts || [];
+    },
+
+    updateAccountBalance(id, balance) {
+        const acc = this.data.accounts.find(a => a.id === id);
+        if (acc) {
+            acc.balance = balance;
+            acc.updated_at = new Date().toISOString();
+            this.save();
+        }
     },
 
     getMonthlyTotals() {
@@ -768,12 +782,13 @@ function switchView(viewId) {
     document.getElementById('view-' + viewId).classList.add('active');
     document.querySelector(`[data-view="${viewId}"]`).classList.add('active');
 
-    const titles = { dashboard: 'Dashboard', transactions: 'Transactions', payslips: 'Payslips', budget: 'Budget', settings: 'Settings' };
+    const titles = { dashboard: 'Dashboard', transactions: 'Transactions', payslips: 'Payslips', accounts: 'Bank Accounts', budget: 'Budget', settings: 'Settings' };
     document.getElementById('pageTitle').textContent = titles[viewId] || 'Dashboard';
 
     if (viewId === 'dashboard') { updateDashboardStats(); renderDashboardCharts(); }
     if (viewId === 'transactions') renderTransactions();
     if (viewId === 'payslips') renderPayslips();
+    if (viewId === 'accounts') renderAccounts();
     if (viewId === 'budget') renderBudget();
     if (viewId === 'settings') initSettings();
 
@@ -790,7 +805,75 @@ function refreshAll() {
     renderBudget();
 }
 
-// ── Seed November 2026 payslip ──
+// ── Accounts View ──
+
+const BANK_COLORS = { ntb: '#e63946', sampath: '#f4a261', commercial: '#2a9d8f', hnb: '#e76f51', seylan: '#264653' };
+
+function renderAccounts() {
+    const accounts = DB.getAccounts();
+    const grid = document.getElementById('accountsGrid');
+
+    grid.innerHTML = accounts.map(a => {
+        const typeClass = a.type === 'Credit Card' ? 'credit' : a.type === 'Current' ? 'current' : 'savings';
+        const balLabel = a.type === 'Credit Card' ? 'Outstanding' : 'Balance';
+        const updated = a.updated_at ? new Date(a.updated_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not updated';
+        return `
+            <div class="account-card ${a.bankClass}">
+                <div class="account-card-header">
+                    <span class="account-bank">${escHtml(a.bank)}</span>
+                    <span class="account-type ${typeClass}">${a.type}</span>
+                </div>
+                <div class="account-number">${escHtml(a.number)}</div>
+                <div class="account-balance-label">${balLabel}</div>
+                <div class="account-balance ${a.type === 'Credit Card' ? 'negative' : ''}">${fmt(a.balance || 0)}</div>
+                <div class="account-updated">Updated: ${updated}</div>
+            </div>
+        `;
+    }).join('');
+
+    const totalBalance = accounts.reduce((sum, a) => {
+        return sum + (a.type === 'Credit Card' ? -(parseFloat(a.balance) || 0) : (parseFloat(a.balance) || 0));
+    }, 0);
+    document.getElementById('accountsTotal').textContent = fmt(totalBalance);
+}
+
+function showUpdateBalancesForm() {
+    const accounts = DB.getAccounts();
+    openModal('Update Balances', `
+        ${accounts.map(a => `
+            <div class="form-group">
+                <label>${escHtml(a.bank)} (${escHtml(a.number)})</label>
+                <input type="number" class="form-input balance-input" data-id="${a.id}" step="0.01" value="${a.balance || 0}" placeholder="0.00">
+            </div>
+        `).join('')}
+        <div class="form-actions" style="margin-top:16px">
+            <button class="btn btn-primary" id="btnSaveBalances">Save All</button>
+            <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+        </div>
+    `);
+    document.getElementById('btnSaveBalances').addEventListener('click', () => {
+        document.querySelectorAll('.balance-input').forEach(inp => {
+            DB.updateAccountBalance(inp.dataset.id, parseFloat(inp.value) || 0);
+        });
+        closeModal();
+        renderAccounts();
+    });
+}
+
+// ── Seed Data ──
+
+function seedAccounts() {
+    if (DB.data.accounts && DB.data.accounts.length > 0) return;
+    DB.data.accounts = [
+        { id: 'ntb-1', bank: 'Nations Trust Bank', bankClass: 'ntb', type: 'Savings', number: 'xxxx xxxx xxxx 4000', branch: 'Piliyandala', balance: 0, updated_at: null },
+        { id: 'sampath-1', bank: 'Sampath Bank', bankClass: 'sampath', type: 'Savings', number: 'xxxx xxxx 6026', branch: '', balance: 0, updated_at: null },
+        { id: 'sampath-2', bank: 'Sampath Bank', bankClass: 'sampath', type: 'Savings', number: 'xxxx xxxx 9219', branch: '', balance: 0, updated_at: null },
+        { id: 'commercial-1', bank: 'Commercial Bank', bankClass: 'commercial', type: 'Savings', number: 'xxxxx 47385', branch: '', balance: 0, updated_at: null },
+        { id: 'hnb-cc', bank: 'HNB', bankClass: 'hnb', type: 'Credit Card', number: 'xxxx 1072', branch: '', balance: 0, updated_at: null },
+        { id: 'seylan-cc', bank: 'Seylan Bank', bankClass: 'seylan', type: 'Credit Card', number: 'xxxx 7262', branch: '', balance: 0, updated_at: null }
+    ];
+    DB.save();
+}
 
 function seedPayslipData() {
     if (DB.data.payslips.length > 0) return;
@@ -825,6 +908,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Seed data
+    seedAccounts();
     seedPayslipData();
 
     // Try Supabase
@@ -856,6 +940,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnAddTransaction').addEventListener('click', showTransactionForm);
     document.getElementById('btnAddPayslip').addEventListener('click', showPayslipForm);
     document.getElementById('btnAddBudgetCategory').addEventListener('click', showBudgetForm);
+    document.getElementById('btnUpdateBalances').addEventListener('click', showUpdateBalancesForm);
     document.getElementById('btnConnectSupabase').addEventListener('click', connectSupabase);
     document.getElementById('btnDisconnectSupabase').addEventListener('click', disconnectSupabase);
     document.getElementById('btnExportData').addEventListener('click', exportData);
