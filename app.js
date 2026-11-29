@@ -108,15 +108,24 @@ async function syncFromCloud() {
 
         let changed = false;
 
-        if (txnRes.data && txnRes.data.length) {
+        if (txnRes.data) {
+            const cloudIds = new Set(txnRes.data.map(t => t.id));
             const local = new Map(DB.data.transactions.map(t => [t.id, t]));
             txnRes.data.forEach(t => { if (!local.has(t.id)) { DB.data.transactions.push(t); changed = true; } });
+            const before = DB.data.transactions.length;
+            DB.data.transactions = DB.data.transactions.filter(t => cloudIds.has(t.id));
+            if (DB.data.transactions.length !== before) changed = true;
         }
-        if (psRes.data && psRes.data.length) {
+        if (psRes.data) {
+            const cloudIds = new Set(psRes.data.map(p => p.id));
             const local = new Map(DB.data.payslips.map(p => [p.id, p]));
             psRes.data.forEach(p => { if (!local.has(p.id)) { DB.data.payslips.push(p); changed = true; } });
+            const before = DB.data.payslips.length;
+            DB.data.payslips = DB.data.payslips.filter(p => cloudIds.has(p.id));
+            if (DB.data.payslips.length !== before) changed = true;
         }
-        if (accRes.data && accRes.data.length) {
+        if (accRes.data) {
+            const cloudIds = new Set(accRes.data.map(a => a.id));
             accRes.data.forEach(a => {
                 const existing = DB.data.accounts.find(x => x.id === a.id);
                 if (existing) {
@@ -126,10 +135,17 @@ async function syncFromCloud() {
                     changed = true;
                 }
             });
+            const before = DB.data.accounts.length;
+            DB.data.accounts = DB.data.accounts.filter(a => cloudIds.has(a.id));
+            if (DB.data.accounts.length !== before) changed = true;
         }
-        if (budRes.data && budRes.data.length) {
+        if (budRes.data) {
+            const cloudIds = new Set(budRes.data.map(b => b.id));
             const local = new Map(DB.data.budgets.map(b => [b.id, b]));
             budRes.data.forEach(b => { if (!local.has(b.id)) { DB.data.budgets.push(b); changed = true; } });
+            const before = DB.data.budgets.length;
+            DB.data.budgets = DB.data.budgets.filter(b => cloudIds.has(b.id));
+            if (DB.data.budgets.length !== before) changed = true;
         }
 
         if (changed) saveLocalData(DB.data);
