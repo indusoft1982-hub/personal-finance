@@ -249,6 +249,30 @@ body {
 .alert-textarea:focus { outline: none; border-color: var(--accent); }
 .alert-textarea::placeholder { color: var(--text-muted); }
 
+.alert-upload-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+}
+
+.ocr-status {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.ocr-status.processing { color: var(--yellow); }
+.ocr-status.done { color: var(--green); }
+.ocr-status.error { color: var(--red); }
+
+.alert-preview-img {
+    max-width: 100%;
+    max-height: 200px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    margin-top: 8px;
+}
+
 .alert-result {
     margin-top: 12px;
     display: none;

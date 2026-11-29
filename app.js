@@ -964,6 +964,58 @@ function handleParseAlert() {
     });
 }
 
+// ── Screenshot OCR ──
+
+async function handleScreenshotUpload(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const status = document.getElementById('ocrStatus');
+    const textarea = document.getElementById('alertInput');
+    const resultDiv = document.getElementById('alertResult');
+
+    // Show image preview
+    const imgUrl = URL.createObjectURL(file);
+    let preview = document.getElementById('alertPreviewImg');
+    if (!preview) {
+        preview = document.createElement('img');
+        preview.id = 'alertPreviewImg';
+        preview.className = 'alert-preview-img';
+        document.querySelector('.alert-upload-row').after(preview);
+    }
+    preview.src = imgUrl;
+
+    status.textContent = 'Reading image... (first time may take 10-20s)';
+    status.className = 'ocr-status processing';
+    resultDiv.classList.remove('active');
+
+    try {
+        const result = await Tesseract.recognize(file, 'eng', {
+            logger: m => {
+                if (m.status === 'recognizing text') {
+                    const pct = Math.round((m.progress || 0) * 100);
+                    status.textContent = `Reading... ${pct}%`;
+                }
+            }
+        });
+
+        const text = result.data.text.trim();
+        if (text) {
+            textarea.value = text;
+            status.textContent = 'Text extracted! Click Import to parse.';
+            status.className = 'ocr-status done';
+        } else {
+            status.textContent = 'Could not read text from image. Try a clearer screenshot.';
+            status.className = 'ocr-status error';
+        }
+    } catch (err) {
+        status.textContent = 'Error reading image. Try again.';
+        status.className = 'ocr-status error';
+    }
+
+    e.target.value = '';
+}
+
 // ── Accounts View ──
 
 const BANK_COLORS = { ntb: '#e63946', sampath: '#f4a261', commercial: '#2a9d8f', hnb: '#e76f51', seylan: '#264653' };
@@ -1101,6 +1153,8 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnAddBudgetCategory').addEventListener('click', showBudgetForm);
     document.getElementById('btnUpdateBalances').addEventListener('click', showUpdateBalancesForm);
     document.getElementById('btnParseAlert').addEventListener('click', handleParseAlert);
+    document.getElementById('btnUploadScreenshot').addEventListener('click', () => document.getElementById('screenshotInput').click());
+    document.getElementById('screenshotInput').addEventListener('change', handleScreenshotUpload);
     document.getElementById('btnConnectSupabase').addEventListener('click', connectSupabase);
     document.getElementById('btnDisconnectSupabase').addEventListener('click', disconnectSupabase);
     document.getElementById('btnExportData').addEventListener('click', exportData);

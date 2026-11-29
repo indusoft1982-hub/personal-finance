@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="style.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.0.4/dist/tesseract.min.js"></script>
 </head>
 <body>
     <!-- Sidebar -->
@@ -98,8 +99,13 @@
             <div class="alert-box">
                 <h3>Paste Bank Alert</h3>
                 <div class="alert-input-row">
-                    <textarea id="alertInput" class="alert-textarea" placeholder="Paste your bank SMS / email alert here...&#10;&#10;Example: Your A/C xxxx4000 credited LKR 189,398.84 on 29/11/2026. Bal: LKR 200,000.00"></textarea>
+                    <textarea id="alertInput" class="alert-textarea" placeholder="Paste your bank SMS / email alert here, or upload a screenshot below..."></textarea>
                     <button class="btn btn-primary" id="btnParseAlert">Import</button>
+                </div>
+                <div class="alert-upload-row">
+                    <button class="btn btn-secondary" id="btnUploadScreenshot">Upload Screenshot</button>
+                    <input type="file" id="screenshotInput" accept="image/*" capture="environment" style="display:none">
+                    <span class="ocr-status" id="ocrStatus"></span>
                 </div>
                 <div id="alertResult" class="alert-result"></div>
             </div>
