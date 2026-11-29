@@ -17,9 +17,10 @@ function saveLocalData(data) {
 let supabaseClient = null;
 
 function createSupabaseClient() {
-    const url = localStorage.getItem('supabase_url');
+    let url = localStorage.getItem('supabase_url');
     const key = localStorage.getItem('supabase_key');
     if (url && key && window.supabase) {
+        url = url.replace(/\/+$/, '');
         supabaseClient = window.supabase.createClient(url, key);
         return true;
     }
@@ -820,8 +821,8 @@ async function connectSupabase() {
     status.textContent = 'Connecting...';
     status.className = 'status-message';
 
-    localStorage.setItem('supabase_url', url);
-    localStorage.setItem('supabase_key', key);
+    localStorage.setItem('supabase_url', url.replace(/\/+$/, ''));
+    localStorage.setItem('supabase_key', key.trim());
 
     if (!createSupabaseClient()) {
         status.textContent = 'Supabase library not loaded. Try refreshing the page.';
@@ -829,8 +830,9 @@ async function connectSupabase() {
         return;
     }
 
-    const ok = await testSupabaseConnection();
-    if (ok) {
+    try {
+        const { error } = await supabaseClient.from('transactions').select('id', { count: 'exact', head: true });
+        if (error) throw error;
         setConnectionUI(true);
         status.textContent = 'Connected! Syncing data to cloud...';
         status.className = 'status-message success';
@@ -838,9 +840,10 @@ async function connectSupabase() {
         await syncFromCloud();
         status.textContent = 'Connected and synced! All devices will share data.';
         refreshAll();
-    } else {
+    } catch (e) {
+        console.error('Connection test failed:', e);
         supabaseClient = null;
-        status.innerHTML = 'Failed to connect. Make sure you:<br>1. Created tables in SQL Editor (copy from sql/schema.sql)<br>2. Used the correct Project URL and anon key from Settings > API';
+        status.innerHTML = 'Failed: ' + (e.message || e.code || 'Unknown error') + '<br>Check URL (no trailing slash) and anon key.';
         status.className = 'status-message error';
     }
 }
