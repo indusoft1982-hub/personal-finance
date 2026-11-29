@@ -50,9 +50,19 @@ function setConnectionUI(connected) {
     }
 }
 
+async function syncDeletesForTable(table, localIds) {
+    const { data: cloudRows } = await supabaseClient.from(table).select('id');
+    if (!cloudRows) return;
+    const toDelete = cloudRows.filter(r => !localIds.has(r.id)).map(r => r.id);
+    if (toDelete.length) {
+        await supabaseClient.from(table).delete().in('id', toDelete);
+    }
+}
+
 async function syncToCloud() {
     if (!supabaseClient) return;
     try {
+        const localTxnIds = new Set(DB.data.transactions.map(t => t.id));
         if (DB.data.transactions.length) {
             const rows = DB.data.transactions.map(t => ({
                 id: t.id, category: t.category, type: t.type,
@@ -62,6 +72,9 @@ async function syncToCloud() {
             const { error } = await supabaseClient.from('transactions').upsert(rows, { onConflict: 'id' });
             if (error) console.error('Sync transactions:', error);
         }
+        await syncDeletesForTable('transactions', localTxnIds);
+
+        const localPsIds = new Set(DB.data.payslips.map(p => p.id));
         if (DB.data.payslips.length) {
             const rows = DB.data.payslips.map(p => ({
                 id: p.id, month: p.month, year: p.year,
@@ -76,6 +89,9 @@ async function syncToCloud() {
             const { error } = await supabaseClient.from('payslips').upsert(rows, { onConflict: 'id' });
             if (error) console.error('Sync payslips:', error);
         }
+        await syncDeletesForTable('payslips', localPsIds);
+
+        const localAccIds = new Set(DB.data.accounts.map(a => a.id));
         if (DB.data.accounts.length) {
             const rows = DB.data.accounts.map(a => ({
                 id: a.id, bank: a.bank, bank_class: a.bankClass || '',
@@ -85,6 +101,9 @@ async function syncToCloud() {
             const { error } = await supabaseClient.from('accounts').upsert(rows, { onConflict: 'id' });
             if (error) console.error('Sync accounts:', error);
         }
+        await syncDeletesForTable('accounts', localAccIds);
+
+        const localBudIds = new Set(DB.data.budgets.map(b => b.id));
         if (DB.data.budgets.length) {
             const rows = DB.data.budgets.map(b => ({
                 id: b.id, category: b.category, amount: b.amount,
@@ -93,6 +112,7 @@ async function syncToCloud() {
             const { error } = await supabaseClient.from('budgets').upsert(rows, { onConflict: 'id' });
             if (error) console.error('Sync budgets:', error);
         }
+        await syncDeletesForTable('budgets', localBudIds);
     } catch (e) { console.error('syncToCloud error:', e); }
 }
 
