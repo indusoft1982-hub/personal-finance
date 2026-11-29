@@ -16,18 +16,133 @@ function saveLocalData(data) {
 
 let supabaseClient = null;
 
-function initSupabase() {
-    try {
-        const url = localStorage.getItem('supabase_url');
-        const key = localStorage.getItem('supabase_key');
-        if (url && key && window.supabase) {
-            supabaseClient = window.supabase.createClient(url, key);
-            document.getElementById('connectionStatus').textContent = 'Cloud';
-            document.getElementById('connectionStatus').classList.add('connected');
-            return true;
-        }
-    } catch {}
+function createSupabaseClient() {
+    const url = localStorage.getItem('supabase_url');
+    const key = localStorage.getItem('supabase_key');
+    if (url && key && window.supabase) {
+        supabaseClient = window.supabase.createClient(url, key);
+        return true;
+    }
     return false;
+}
+
+async function testSupabaseConnection() {
+    if (!supabaseClient) return false;
+    try {
+        const { error } = await supabaseClient.from('transactions').select('id', { count: 'exact', head: true });
+        if (error) throw error;
+        return true;
+    } catch (e) {
+        console.error('Supabase test failed:', e);
+        return false;
+    }
+}
+
+function setConnectionUI(connected) {
+    const el = document.getElementById('connectionStatus');
+    if (connected) {
+        el.textContent = 'Cloud';
+        el.classList.add('connected');
+    } else {
+        el.textContent = 'Local';
+        el.classList.remove('connected');
+    }
+}
+
+async function syncToCloud() {
+    if (!supabaseClient) return;
+    try {
+        if (DB.data.transactions.length) {
+            const rows = DB.data.transactions.map(t => ({
+                id: t.id, category: t.category, type: t.type,
+                amount: t.amount, description: t.description || '',
+                date: t.date, account: t.account || '', created_at: t.created_at
+            }));
+            const { error } = await supabaseClient.from('transactions').upsert(rows, { onConflict: 'id' });
+            if (error) console.error('Sync transactions:', error);
+        }
+        if (DB.data.payslips.length) {
+            const rows = DB.data.payslips.map(p => ({
+                id: p.id, month: p.month, year: p.year,
+                basic_salary: p.basic_salary || 0, incentive: p.incentive || 0,
+                performance_pay: p.performance_pay || 0, gross_earnings: p.gross_earnings || 0,
+                late_deduction: p.late_deduction || 0, gross_pay: p.gross_pay || 0,
+                salary_advance: p.salary_advance || 0, loan_deduction: p.loan_deduction || 0,
+                apit: p.apit || 0, epf_employee: p.epf_employee || 0,
+                stamp_duty: p.stamp_duty || 0, net_pay: p.net_pay || 0,
+                bank_account: p.bank_account || '', created_at: p.created_at
+            }));
+            const { error } = await supabaseClient.from('payslips').upsert(rows, { onConflict: 'id' });
+            if (error) console.error('Sync payslips:', error);
+        }
+        if (DB.data.accounts.length) {
+            const rows = DB.data.accounts.map(a => ({
+                id: a.id, bank: a.bank, bank_class: a.bankClass || '',
+                type: a.type, number: a.number || '', branch: a.branch || '',
+                balance: a.balance || 0, updated_at: a.updated_at
+            }));
+            const { error } = await supabaseClient.from('accounts').upsert(rows, { onConflict: 'id' });
+            if (error) console.error('Sync accounts:', error);
+        }
+        if (DB.data.budgets.length) {
+            const rows = DB.data.budgets.map(b => ({
+                id: b.id, category: b.category, amount: b.amount,
+                month: b.month, year: b.year
+            }));
+            const { error } = await supabaseClient.from('budgets').upsert(rows, { onConflict: 'id' });
+            if (error) console.error('Sync budgets:', error);
+        }
+    } catch (e) { console.error('syncToCloud error:', e); }
+}
+
+async function syncFromCloud() {
+    if (!supabaseClient) return false;
+    try {
+        const [txnRes, psRes, accRes, budRes] = await Promise.all([
+            supabaseClient.from('transactions').select('*'),
+            supabaseClient.from('payslips').select('*'),
+            supabaseClient.from('accounts').select('*'),
+            supabaseClient.from('budgets').select('*')
+        ]);
+
+        let changed = false;
+
+        if (txnRes.data && txnRes.data.length) {
+            const local = new Map(DB.data.transactions.map(t => [t.id, t]));
+            txnRes.data.forEach(t => { if (!local.has(t.id)) { DB.data.transactions.push(t); changed = true; } });
+        }
+        if (psRes.data && psRes.data.length) {
+            const local = new Map(DB.data.payslips.map(p => [p.id, p]));
+            psRes.data.forEach(p => { if (!local.has(p.id)) { DB.data.payslips.push(p); changed = true; } });
+        }
+        if (accRes.data && accRes.data.length) {
+            accRes.data.forEach(a => {
+                const existing = DB.data.accounts.find(x => x.id === a.id);
+                if (existing) {
+                    if (a.balance !== existing.balance) { existing.balance = a.balance; existing.updated_at = a.updated_at; changed = true; }
+                } else {
+                    DB.data.accounts.push({ ...a, bankClass: a.bank_class });
+                    changed = true;
+                }
+            });
+        }
+        if (budRes.data && budRes.data.length) {
+            const local = new Map(DB.data.budgets.map(b => [b.id, b]));
+            budRes.data.forEach(b => { if (!local.has(b.id)) { DB.data.budgets.push(b); changed = true; } });
+        }
+
+        if (changed) saveLocalData(DB.data);
+        return true;
+    } catch (e) {
+        console.error('syncFromCloud error:', e);
+        return false;
+    }
+}
+
+function queueCloudSync() {
+    if (!supabaseClient) return;
+    if (queueCloudSync._timer) clearTimeout(queueCloudSync._timer);
+    queueCloudSync._timer = setTimeout(() => syncToCloud(), 500);
 }
 
 // ── Data Access ──
@@ -35,7 +150,7 @@ function initSupabase() {
 const DB = {
     data: getLocalData(),
 
-    save() { saveLocalData(this.data); },
+    save() { saveLocalData(this.data); queueCloudSync(); },
 
     addTransaction(t) {
         t.id = t.id || crypto.randomUUID();
@@ -48,6 +163,7 @@ const DB = {
     deleteTransaction(id) {
         this.data.transactions = this.data.transactions.filter(t => t.id !== id);
         this.save();
+        if (supabaseClient) supabaseClient.from('transactions').delete().eq('id', id).then(() => {});
     },
 
     getTransactions(filters = {}) {
@@ -690,7 +806,7 @@ function initSettings() {
     document.getElementById('settingsName').value = DB.data.profile?.name || 'Indunil R.';
 }
 
-function connectSupabase() {
+async function connectSupabase() {
     const url = document.getElementById('supabaseUrl').value.trim();
     const key = document.getElementById('supabaseKey').value.trim();
     const status = document.getElementById('supabaseStatus');
@@ -701,14 +817,30 @@ function connectSupabase() {
         return;
     }
 
+    status.textContent = 'Connecting...';
+    status.className = 'status-message';
+
     localStorage.setItem('supabase_url', url);
     localStorage.setItem('supabase_key', key);
 
-    if (initSupabase()) {
-        status.textContent = 'Connected to Supabase! Your data will sync to the cloud.';
+    if (!createSupabaseClient()) {
+        status.textContent = 'Supabase library not loaded. Try refreshing the page.';
+        status.className = 'status-message error';
+        return;
+    }
+
+    const ok = await testSupabaseConnection();
+    if (ok) {
+        setConnectionUI(true);
+        status.textContent = 'Connected! Syncing data to cloud...';
         status.className = 'status-message success';
+        await syncToCloud();
+        await syncFromCloud();
+        status.textContent = 'Connected and synced! All devices will share data.';
+        refreshAll();
     } else {
-        status.textContent = 'Failed to connect. Check your credentials.';
+        supabaseClient = null;
+        status.innerHTML = 'Failed to connect. Make sure you:<br>1. Created tables in SQL Editor (copy from sql/schema.sql)<br>2. Used the correct Project URL and anon key from Settings > API';
         status.className = 'status-message error';
     }
 }
@@ -1123,7 +1255,17 @@ document.addEventListener('DOMContentLoaded', () => {
     seedPayslipData();
 
     // Try Supabase
-    initSupabase();
+    if (createSupabaseClient()) {
+        testSupabaseConnection().then(async ok => {
+            if (ok) {
+                setConnectionUI(true);
+                await syncFromCloud();
+                refreshAll();
+            } else {
+                supabaseClient = null;
+            }
+        });
+    }
 
     // Populate filters
     populateMonthFilter();
