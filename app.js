@@ -14,7 +14,7 @@ function saveLocalData(data) {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch {}
 }
 
-let supabaseClient = null;
+var supabaseClient = null;
 
 function createSupabaseClient() {
     let url = localStorage.getItem('supabase_url');
@@ -814,6 +814,12 @@ async function connectSupabase() {
 
     if (!url || !key) {
         status.textContent = 'Please enter both URL and Key';
+        status.className = 'status-message error';
+        return;
+    }
+
+    if (!url.includes('supabase.co')) {
+        status.textContent = 'URL must be your Supabase project URL (e.g. https://xxxxx.supabase.co)';
         status.className = 'status-message error';
         return;
     }
