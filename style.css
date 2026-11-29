@@ -218,6 +218,66 @@ body {
 .chart-card h3 { font-size: 14px; color: var(--text-secondary); margin-bottom: 16px; }
 .chart-card canvas { max-height: 280px; }
 
+/* Alert Import Box */
+.alert-box {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius);
+    padding: 20px;
+    margin-bottom: 20px;
+}
+
+.alert-box h3 { font-size: 14px; color: var(--text-secondary); margin-bottom: 12px; }
+
+.alert-input-row { display: flex; gap: 10px; align-items: flex-start; }
+
+.alert-textarea {
+    flex: 1;
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    padding: 12px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    font-family: inherit;
+    min-height: 70px;
+    max-height: 150px;
+    resize: vertical;
+}
+
+.alert-textarea:focus { outline: none; border-color: var(--accent); }
+.alert-textarea::placeholder { color: var(--text-muted); }
+
+.alert-result {
+    margin-top: 12px;
+    display: none;
+}
+
+.alert-result.active { display: block; }
+
+.alert-parsed {
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 14px;
+    margin-bottom: 10px;
+}
+
+.alert-parsed-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+    font-size: 13px;
+}
+
+.alert-parsed-row .label { color: var(--text-secondary); }
+.alert-parsed-row .value { font-weight: 500; }
+.alert-parsed-row .value.credit { color: var(--green); }
+.alert-parsed-row .value.debit { color: var(--red); }
+
+.alert-actions { display: flex; gap: 8px; }
+
 /* Recent Transactions */
 .recent-section {
     background: var(--bg-card);

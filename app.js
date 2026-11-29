@@ -805,6 +805,165 @@ function refreshAll() {
     renderBudget();
 }
 
+// ── Alert Parser ──
+
+function parseAlert(text) {
+    const result = { amount: 0, type: null, account: '', bank: '', date: '', description: '', balance: null, raw: text };
+    const t = text.replace(/\s+/g, ' ').trim();
+
+    // Extract amount — matches LKR/Rs/Rs./USD followed by number with commas
+    const amtMatch = t.match(/(?:LKR|Rs\.?|USD)\s*([\d,]+(?:\.\d{1,2})?)/i);
+    if (amtMatch) result.amount = parseFloat(amtMatch[1].replace(/,/g, ''));
+
+    // If no currency prefix, try standalone large number
+    if (!result.amount) {
+        const numMatch = t.match(/(?:of|for|amount|sum)\s*([\d,]+\.\d{2})/i);
+        if (numMatch) result.amount = parseFloat(numMatch[1].replace(/,/g, ''));
+    }
+
+    // Determine credit or debit
+    if (/credited|received|deposit|salary|transfer\s*in|cr\b/i.test(t)) result.type = 'income';
+    else if (/debited|spent|purchase|payment|withdraw|charged|used|deducted|dr\b/i.test(t)) result.type = 'expense';
+
+    // Extract date — DD/MM/YYYY or DD-MM-YYYY or YYYY-MM-DD
+    const dateMatch = t.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (dateMatch) {
+        const a = parseInt(dateMatch[1]), b = parseInt(dateMatch[2]), y = parseInt(dateMatch[3]);
+        result.date = a > 12 ? `${y}-${String(b).padStart(2,'0')}-${String(a).padStart(2,'0')}` : `${y}-${String(a).padStart(2,'0')}-${String(b).padStart(2,'0')}`;
+    }
+    const isoMatch = t.match(/(\d{4})-(\d{2})-(\d{2})/);
+    if (!result.date && isoMatch) result.date = isoMatch[0];
+    if (!result.date) result.date = new Date().toISOString().split('T')[0];
+
+    // Extract balance
+    const balMatch = t.match(/(?:bal(?:ance)?|avl\.?\s*bal)[:\s]*(?:LKR|Rs\.?)?\s*([\d,]+(?:\.\d{1,2})?)/i);
+    if (balMatch) result.balance = parseFloat(balMatch[1].replace(/,/g, ''));
+
+    // Detect bank
+    if (/NTB|nations?\s*trust/i.test(t)) result.bank = 'NTB';
+    else if (/sampath/i.test(t)) result.bank = 'Sampath';
+    else if (/commercial/i.test(t)) result.bank = 'Commercial';
+    else if (/HNB/i.test(t)) result.bank = 'HNB';
+    else if (/seylan/i.test(t)) result.bank = 'Seylan';
+    else if (/BOC|bank\s*of\s*ceylon/i.test(t)) result.bank = 'BOC';
+    else if (/peoples?\s*bank/i.test(t)) result.bank = 'Peoples';
+
+    // Extract account number fragment
+    const accMatch = t.match(/(?:a\/c|acct?|card|account)\s*(?:no\.?)?\s*[:\s]*([x\d*]{4,}[\s\-]?[\d]{2,})/i);
+    if (accMatch) result.account = accMatch[1].trim();
+    if (!result.account) {
+        const xxMatch = t.match(/(x{3,4}[\s\-]?\d{3,4})/i);
+        if (xxMatch) result.account = xxMatch[1];
+    }
+
+    // Extract merchant/description — text after "at" or "to" or "from"
+    const descMatch = t.match(/(?:at|to|from|for|towards)\s+([A-Za-z0-9\s&\-'.]+?)(?:\s+on\s|\s+dated|\s+ref|\.|,|$)/i);
+    if (descMatch) result.description = descMatch[1].trim();
+
+    // If no description, try to extract something useful
+    if (!result.description) {
+        if (/salary/i.test(t)) result.description = 'Salary';
+        else if (/transfer/i.test(t)) result.description = 'Transfer';
+        else if (/withdraw/i.test(t)) result.description = 'ATM Withdrawal';
+        else if (/purchase/i.test(t)) result.description = 'Purchase';
+        else if (/payment/i.test(t)) result.description = 'Payment';
+    }
+
+    return result;
+}
+
+function guessCategory(parsed) {
+    const d = (parsed.description || '').toLowerCase();
+    if (parsed.type === 'income') {
+        if (/salary/i.test(d)) return 'Salary';
+        if (/interest/i.test(d)) return 'Investment';
+        return 'Other Income';
+    }
+    if (/grocery|keells|cargills|arpico|food\s*city|laugfs/i.test(d)) return 'Groceries';
+    if (/dialog|mobitel|slt|hutch|airtel|phone|telecom/i.test(d)) return 'Utilities';
+    if (/fuel|petrol|diesel|ceypetco|ioc|laugfs/i.test(d)) return 'Transport';
+    if (/pharmacy|hospital|medical|channeling/i.test(d)) return 'Healthcare';
+    if (/restaurant|cafe|pizza|kfc|mcdonald/i.test(d)) return 'Dining';
+    if (/insurance/i.test(d)) return 'Insurance';
+    if (/loan|emi|installment/i.test(d)) return 'Loan Payment';
+    if (/atm|withdraw|cash/i.test(d)) return 'Other';
+    if (/transfer/i.test(d)) return 'Other';
+    return 'Other';
+}
+
+function handleParseAlert() {
+    const text = document.getElementById('alertInput').value.trim();
+    if (!text) return;
+
+    const parsed = parseAlert(text);
+    const category = guessCategory(parsed);
+    const resultDiv = document.getElementById('alertResult');
+
+    if (!parsed.amount) {
+        resultDiv.innerHTML = '<p style="color:var(--red);font-size:13px">Could not detect an amount. Try pasting the full bank SMS text.</p>';
+        resultDiv.classList.add('active');
+        return;
+    }
+
+    const typeLabel = parsed.type === 'income' ? 'Credit' : parsed.type === 'expense' ? 'Debit' : 'Unknown';
+    const typeClass = parsed.type === 'income' ? 'credit' : 'debit';
+
+    resultDiv.innerHTML = `
+        <div class="alert-parsed">
+            <div class="alert-parsed-row"><span class="label">Type</span><span class="value ${typeClass}">${typeLabel}</span></div>
+            <div class="alert-parsed-row"><span class="label">Amount</span><span class="value ${typeClass}">${fmt(parsed.amount)}</span></div>
+            <div class="alert-parsed-row"><span class="label">Bank</span><span class="value">${parsed.bank || 'Unknown'}</span></div>
+            ${parsed.account ? `<div class="alert-parsed-row"><span class="label">Account</span><span class="value">${escHtml(parsed.account)}</span></div>` : ''}
+            <div class="alert-parsed-row"><span class="label">Date</span><span class="value">${parsed.date}</span></div>
+            <div class="alert-parsed-row"><span class="label">Description</span><span class="value">${escHtml(parsed.description || '-')}</span></div>
+            <div class="alert-parsed-row"><span class="label">Category</span><span class="value">${category}</span></div>
+            ${parsed.balance !== null ? `<div class="alert-parsed-row"><span class="label">Balance</span><span class="value">${fmt(parsed.balance)}</span></div>` : ''}
+        </div>
+        <div class="alert-actions">
+            <button class="btn btn-primary" id="btnConfirmAlert">Save Transaction</button>
+            ${parsed.type ? '' : `<button class="btn btn-secondary" id="btnAlertAsIncome">Save as Income</button><button class="btn btn-secondary" id="btnAlertAsExpense">Save as Expense</button>`}
+            <button class="btn btn-secondary" id="btnClearAlert">Clear</button>
+        </div>
+    `;
+    resultDiv.classList.add('active');
+
+    const saveWith = (type) => {
+        DB.addTransaction({
+            type: type,
+            category: type === 'income' ? guessCategory({ ...parsed, type: 'income' }) : category,
+            amount: parsed.amount,
+            date: parsed.date,
+            description: (parsed.description || '') + (parsed.bank ? ' (' + parsed.bank + ')' : '')
+        });
+
+        // Update account balance if detected
+        if (parsed.balance !== null && parsed.bank) {
+            const accounts = DB.getAccounts();
+            const matchAcc = accounts.find(a => a.bank.toLowerCase().includes(parsed.bank.toLowerCase()) ||
+                (parsed.account && a.number.includes(parsed.account.slice(-4))));
+            if (matchAcc) DB.updateAccountBalance(matchAcc.id, parsed.balance);
+        }
+
+        document.getElementById('alertInput').value = '';
+        resultDiv.classList.remove('active');
+        resultDiv.innerHTML = '';
+        updateDashboardStats();
+        renderDashboardCharts();
+    };
+
+    if (parsed.type) {
+        document.getElementById('btnConfirmAlert').addEventListener('click', () => saveWith(parsed.type));
+    } else {
+        document.getElementById('btnConfirmAlert').style.display = 'none';
+        document.getElementById('btnAlertAsIncome').addEventListener('click', () => saveWith('income'));
+        document.getElementById('btnAlertAsExpense').addEventListener('click', () => saveWith('expense'));
+    }
+    document.getElementById('btnClearAlert').addEventListener('click', () => {
+        document.getElementById('alertInput').value = '';
+        resultDiv.classList.remove('active');
+    });
+}
+
 // ── Accounts View ──
 
 const BANK_COLORS = { ntb: '#e63946', sampath: '#f4a261', commercial: '#2a9d8f', hnb: '#e76f51', seylan: '#264653' };
@@ -941,6 +1100,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnAddPayslip').addEventListener('click', showPayslipForm);
     document.getElementById('btnAddBudgetCategory').addEventListener('click', showBudgetForm);
     document.getElementById('btnUpdateBalances').addEventListener('click', showUpdateBalancesForm);
+    document.getElementById('btnParseAlert').addEventListener('click', handleParseAlert);
     document.getElementById('btnConnectSupabase').addEventListener('click', connectSupabase);
     document.getElementById('btnDisconnectSupabase').addEventListener('click', disconnectSupabase);
     document.getElementById('btnExportData').addEventListener('click', exportData);
