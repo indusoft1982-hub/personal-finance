@@ -1303,6 +1303,21 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('screenshotInput').addEventListener('change', handleScreenshotUpload);
     document.getElementById('btnConnectSupabase').addEventListener('click', connectSupabase);
     document.getElementById('btnDisconnectSupabase').addEventListener('click', disconnectSupabase);
+    document.getElementById('btnSyncNow').addEventListener('click', async () => {
+        const status = document.getElementById('supabaseStatus');
+        if (!supabaseClient) { status.textContent = 'Not connected. Connect first.'; status.className = 'status-message error'; return; }
+        status.textContent = 'Syncing...'; status.className = 'status-message';
+        try {
+            await syncToCloud();
+            await syncFromCloud();
+            refreshAll();
+            status.textContent = 'Synced! Transactions: ' + DB.data.transactions.length + ', Payslips: ' + DB.data.payslips.length + ', Accounts: ' + DB.data.accounts.length;
+            status.className = 'status-message success';
+        } catch (e) {
+            status.textContent = 'Sync failed: ' + e.message;
+            status.className = 'status-message error';
+        }
+    });
     document.getElementById('btnExportData').addEventListener('click', exportData);
     document.getElementById('btnImportData').addEventListener('click', importData);
     document.getElementById('importFile').addEventListener('change', handleImport);
