@@ -1262,6 +1262,7 @@ document.addEventListener('DOMContentLoaded', () => {
         testSupabaseConnection().then(async ok => {
             if (ok) {
                 setConnectionUI(true);
+                await syncToCloud();
                 await syncFromCloud();
                 refreshAll();
             } else {
