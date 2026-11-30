@@ -50,19 +50,16 @@ function setConnectionUI(connected) {
     }
 }
 
-async function syncDeletesForTable(table, localIds) {
-    const { data: cloudRows } = await supabaseClient.from(table).select('id');
-    if (!cloudRows) return;
-    const toDelete = cloudRows.filter(r => !localIds.has(r.id)).map(r => r.id);
-    if (toDelete.length) {
-        await supabaseClient.from(table).delete().in('id', toDelete);
-    }
-}
-
 async function syncToCloud() {
     if (!supabaseClient) return;
     try {
-        const localTxnIds = new Set(DB.data.transactions.map(t => t.id));
+        // Sync pending deletes first
+        const pendingDeletes = JSON.parse(localStorage.getItem('pending_deletes') || '[]');
+        for (const del of pendingDeletes) {
+            await supabaseClient.from(del.table).delete().eq('id', del.id);
+        }
+        if (pendingDeletes.length) localStorage.removeItem('pending_deletes');
+
         if (DB.data.transactions.length) {
             const rows = DB.data.transactions.map(t => ({
                 id: t.id, category: t.category, type: t.type,
@@ -72,9 +69,7 @@ async function syncToCloud() {
             const { error } = await supabaseClient.from('transactions').upsert(rows, { onConflict: 'id' });
             if (error) console.error('Sync transactions:', error);
         }
-        await syncDeletesForTable('transactions', localTxnIds);
 
-        const localPsIds = new Set(DB.data.payslips.map(p => p.id));
         if (DB.data.payslips.length) {
             const rows = DB.data.payslips.map(p => ({
                 id: p.id, month: p.month, year: p.year,
@@ -89,9 +84,7 @@ async function syncToCloud() {
             const { error } = await supabaseClient.from('payslips').upsert(rows, { onConflict: 'id' });
             if (error) console.error('Sync payslips:', error);
         }
-        await syncDeletesForTable('payslips', localPsIds);
 
-        const localAccIds = new Set(DB.data.accounts.map(a => a.id));
         if (DB.data.accounts.length) {
             const rows = DB.data.accounts.map(a => ({
                 id: a.id, bank: a.bank, bank_class: a.bankClass || '',
@@ -101,9 +94,7 @@ async function syncToCloud() {
             const { error } = await supabaseClient.from('accounts').upsert(rows, { onConflict: 'id' });
             if (error) console.error('Sync accounts:', error);
         }
-        await syncDeletesForTable('accounts', localAccIds);
 
-        const localBudIds = new Set(DB.data.budgets.map(b => b.id));
         if (DB.data.budgets.length) {
             const rows = DB.data.budgets.map(b => ({
                 id: b.id, category: b.category, amount: b.amount,
@@ -128,25 +119,25 @@ async function syncFromCloud() {
 
         let changed = false;
 
+        const pendingDeletes = new Set(
+            JSON.parse(localStorage.getItem('pending_deletes') || '[]').map(d => d.id)
+        );
+
         if (txnRes.data) {
-            const cloudIds = new Set(txnRes.data.map(t => t.id));
             const local = new Map(DB.data.transactions.map(t => [t.id, t]));
-            txnRes.data.forEach(t => { if (!local.has(t.id)) { DB.data.transactions.push(t); changed = true; } });
-            const before = DB.data.transactions.length;
-            DB.data.transactions = DB.data.transactions.filter(t => cloudIds.has(t.id));
-            if (DB.data.transactions.length !== before) changed = true;
+            txnRes.data.forEach(t => {
+                if (!local.has(t.id) && !pendingDeletes.has(t.id)) { DB.data.transactions.push(t); changed = true; }
+            });
         }
         if (psRes.data) {
-            const cloudIds = new Set(psRes.data.map(p => p.id));
             const local = new Map(DB.data.payslips.map(p => [p.id, p]));
-            psRes.data.forEach(p => { if (!local.has(p.id)) { DB.data.payslips.push(p); changed = true; } });
-            const before = DB.data.payslips.length;
-            DB.data.payslips = DB.data.payslips.filter(p => cloudIds.has(p.id));
-            if (DB.data.payslips.length !== before) changed = true;
+            psRes.data.forEach(p => {
+                if (!local.has(p.id) && !pendingDeletes.has(p.id)) { DB.data.payslips.push(p); changed = true; }
+            });
         }
         if (accRes.data) {
-            const cloudIds = new Set(accRes.data.map(a => a.id));
             accRes.data.forEach(a => {
+                if (pendingDeletes.has(a.id)) return;
                 const existing = DB.data.accounts.find(x => x.id === a.id);
                 if (existing) {
                     if (a.balance !== existing.balance) { existing.balance = a.balance; existing.updated_at = a.updated_at; changed = true; }
@@ -155,17 +146,12 @@ async function syncFromCloud() {
                     changed = true;
                 }
             });
-            const before = DB.data.accounts.length;
-            DB.data.accounts = DB.data.accounts.filter(a => cloudIds.has(a.id));
-            if (DB.data.accounts.length !== before) changed = true;
         }
         if (budRes.data) {
-            const cloudIds = new Set(budRes.data.map(b => b.id));
             const local = new Map(DB.data.budgets.map(b => [b.id, b]));
-            budRes.data.forEach(b => { if (!local.has(b.id)) { DB.data.budgets.push(b); changed = true; } });
-            const before = DB.data.budgets.length;
-            DB.data.budgets = DB.data.budgets.filter(b => cloudIds.has(b.id));
-            if (DB.data.budgets.length !== before) changed = true;
+            budRes.data.forEach(b => {
+                if (!local.has(b.id) && !pendingDeletes.has(b.id)) { DB.data.budgets.push(b); changed = true; }
+            });
         }
 
         if (changed) saveLocalData(DB.data);
@@ -200,6 +186,9 @@ const DB = {
     deleteTransaction(id) {
         this.data.transactions = this.data.transactions.filter(t => t.id !== id);
         this.save();
+        const pending = JSON.parse(localStorage.getItem('pending_deletes') || '[]');
+        pending.push({ table: 'transactions', id });
+        localStorage.setItem('pending_deletes', JSON.stringify(pending));
         if (supabaseClient) supabaseClient.from('transactions').delete().eq('id', id).then(() => {});
     },
 
